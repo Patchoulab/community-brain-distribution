@@ -180,8 +180,23 @@ versions() {
         "Open WebUI $(curl -sf http://127.0.0.1:3000/api/version | jq -r .version)"
 }
 
+# Ask the server for its sessions and chunks, and compare with ./corpus.
+expect_corpus_on_disk() {
+    local served disk
+    wait_for http://127.0.0.1:8999/health
+    served="$(curl -sf http://127.0.0.1:8999/sessions |
+        jq -c '[(.sessions | length), ([.sessions[].chunk_counts[]] | add)]')"
+    disk="$(jq -c '[.session_count, .chunk_count]' corpus/corpus-manifest.json)"
+    echo "[sessions, chunks]: the server has $served, ./corpus has $disk"
+    [[ "$served" == "$disk" ]]
+}
+
+open_webui_start() {
+    docker inspect --format '{{.State.StartedAt}}' "$(docker compose ps --quiet open-webui)"
+}
+
 install() {
-    local route status
+    local route status started
     clone_as_new_user
     cd "$CLONE"
 
@@ -225,6 +240,18 @@ install() {
     wait_for http://127.0.0.1:8999/health
     expect_status 200 "${DEFAULT_HOSTS[@]}" brain.example.com
     expect_status 400 other.example.com
+
+    step "A newer corpus reaches the running server, and Open WebUI keeps running"
+    CORPUS_VERSION=v1.2.0 ./download-corpus.sh
+    docker compose up -d --force-recreate retrieval-server
+    expect_corpus_on_disk
+    started="$(open_webui_start)"
+    ./download-corpus.sh
+    docker compose pull --quiet
+    docker compose up -d
+    expect_corpus_on_disk
+    ./verify-install.sh --post-install
+    [[ "$(open_webui_start)" == "$started" ]]
     docker compose down --volumes
 }
 
