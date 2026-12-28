@@ -4,17 +4,24 @@
 #   scripts/verify.sh checks    lint, tests, image pins (seconds)
 #   scripts/verify.sh install   install the committed HEAD as a new user would,
 #                               then ask it a question (a minute or two)
-#   scripts/verify.sh           both
+#   scripts/verify.sh upgrade   upgrade Open WebUI from its previous version, then
+#                               go back, and look for the user's data each time
+#                               (a minute or two)
+#   scripts/verify.sh           all of them
 #
-# `install` works in a temporary clone with its own compose project, so your
-# ./corpus, .env and Open WebUI data are never touched. It does need ports 3000
-# and 8999, so stop your own stack first. `gh` must be logged in, as for users.
+# `install` and `upgrade` work in a temporary clone with their own compose
+# project, so your ./corpus, .env and Open WebUI data are never touched. They do
+# need ports 3000 and 8999, so stop your own stack first. `gh` must be logged in,
+# as for users.
 
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 CLONE="$WORK/community-brain-distribution"
+# What users upgrade from. When docker-compose.yml gets a new version, put the
+# version it replaces here.
+OLD_OPEN_WEBUI=ghcr.io/open-webui/open-webui:v0.6.43@sha256:9cb724e0bc84f05ba2f81a3da5f53f5add07e1001065d83f3b6b70b9a9eeef19
 MOCK_PORT=11499
 MOCK_PID=""
 STACK_UP=""
@@ -49,6 +56,16 @@ clone_as_new_user() {
         -e "s|^WEBUI_SECRET_KEY=$|WEBUI_SECRET_KEY=$(openssl rand -hex 32)|" \
         -e "s|^# INFERENCE_LOCAL_MODEL=|INFERENCE_LOCAL_MODEL=|" \
         "$CLONE/.env.example" > "$CLONE/.env"
+    # The Open WebUI image contains its embedding model. By default it still
+    # asks Hugging Face for a newer copy at each start; HF_HUB_OFFLINE=1 skips
+    # that, so a slow Hugging Face can't fail an unrelated pull request.
+    echo "HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-0}" >> "$CLONE/.env"
+}
+
+start_mock_ollama() {
+    [[ -z "$MOCK_PID" ]] || return 0
+    python3 "$ROOT/tests/mock_ollama.py" "$MOCK_PORT" 2>"$WORK/mock-ollama.log" &
+    MOCK_PID=$!
 }
 
 # Users have no registry login, so neither does anything below.
@@ -81,6 +98,20 @@ check_image_pins() {
     done <<< "$images"
 }
 
+# Published on this computer only, with the settings Open WebUI's vendor
+# recommends for that.
+check_compose_settings() {
+    local config
+    config="$(cd "$CLONE" && docker compose config --format json)"
+    jq -e '[.services[].ports[]] | length == 2 and all(.host_ip == "127.0.0.1")' \
+        <<< "$config" >/dev/null || { echo "ERROR: a port is not local only" >&2; return 1; }
+    jq -e '.services["open-webui"].environment |
+        .CORS_ALLOW_ORIGIN == "http://127.0.0.1:3000;http://localhost:3000" and
+        .FORWARDED_ALLOW_IPS == "127.0.0.1"' \
+        <<< "$config" >/dev/null || { echo "ERROR: an Open WebUI setting is missing" >&2; return 1; }
+    echo "ok: both ports are local only, and Open WebUI has its settings"
+}
+
 checks() {
     cd "$ROOT"
     step "ShellCheck and ruff"
@@ -97,6 +128,9 @@ checks() {
     clone_as_new_user
     forget_registry_logins
     check_image_pins
+
+    step "Ports and Open WebUI's settings"
+    check_compose_settings
 }
 
 wait_for() {
@@ -110,14 +144,9 @@ install() {
     local route status
     clone_as_new_user
     cd "$CLONE"
-    # The Open WebUI image contains its embedding model. By default it still
-    # asks Hugging Face for a newer copy at each start; HF_HUB_OFFLINE=1 skips
-    # that, so a slow Hugging Face can't fail an unrelated pull request.
-    echo "HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-0}" >> .env
 
     step "Installing $(git log -1 --format='%h %s')"
-    python3 "$ROOT/tests/mock_ollama.py" "$MOCK_PORT" 2>"$WORK/mock-ollama.log" &
-    MOCK_PID=$!
+    start_mock_ollama
     ./verify-install.sh --step 4
     ./verify-install.sh --step 5
     ./download-corpus.sh
@@ -140,11 +169,70 @@ install() {
 
     step "A question in Open WebUI reaches the corpus through the filter"
     python3 "$ROOT/tests/ask_open_webui.py" community_brain_filter.py
+
+    step "Open WebUI has no complaint about its allowed origins"
+    docker compose logs --no-color open-webui > "$WORK/open-webui.log"
+    if grep -A 8 "CORS_ALLOW_ORIGIN IS" "$WORK/open-webui.log"; then
+        return 1
+    fi
+    echo "ok"
+    docker compose down --volumes
+}
+
+use_old_open_webui() {
+    sed -i.new "s|image: ghcr.io/open-webui/.*|image: $OLD_OPEN_WEBUI|" docker-compose.yml
+    grep -qxF "$OLD_OPEN_WEBUI" <<< "$(docker compose config --images)"
+}
+
+# The commands are the ones in INSTALL.md, "Upgrading", except that this swaps
+# the image itself instead of using git: a shallow clone has no older commit.
+upgrade() {
+    clone_as_new_user
+    cd "$CLONE"
+    start_mock_ollama
+    ./download-corpus.sh
+
+    step "Starting the previous Open WebUI, with a user's data"
+    forget_registry_logins
+    STACK_UP=1
+    docker compose pull --quiet
+    use_old_open_webui
+    docker compose pull --quiet
+    docker compose up --detach
+    wait_for http://127.0.0.1:8999/health
+    wait_for http://127.0.0.1:3000/health
+    curl -sf http://127.0.0.1:3000/api/version && echo
+    python3 "$ROOT/tests/ask_open_webui.py" community_brain_filter.py
+    python3 "$ROOT/tests/upgrade_open_webui.py" save
+
+    step "Backing up, then upgrading"
+    git checkout --quiet docker-compose.yml
+    if ./verify-install.sh --check-required-env; then
+        echo "ERROR: no reminder to back up before the upgrade" >&2
+        return 1
+    fi
+    docker compose stop open-webui && docker compose cp open-webui:/app/backend/data ./open-webui-backup
+    ./verify-install.sh --check-required-env
+    docker compose up -d
+    ./verify-install.sh --post-install
+    python3 "$ROOT/tests/upgrade_open_webui.py" check
+
+    step "Going back to the previous version, with the backup"
+    use_old_open_webui
+    docker compose down --volumes
+    docker compose create
+    docker compose cp ./open-webui-backup/. open-webui:/app/backend/data
+    docker compose up -d
+    ./verify-install.sh --post-install
+    curl -sf http://127.0.0.1:3000/api/version && echo
+    python3 "$ROOT/tests/upgrade_open_webui.py" check
+    docker compose down --volumes
 }
 
 case "${1:-all}" in
     checks)  checks ;;
     install) install ;;
-    all)     checks; install ;;
-    *)       echo "usage: $0 [checks|install]" >&2; exit 2 ;;
+    upgrade) upgrade ;;
+    all)     checks; install; upgrade ;;
+    *)       echo "usage: $0 [checks|install|upgrade]" >&2; exit 2 ;;
 esac

@@ -47,18 +47,27 @@ The retrieval server can't reach Ollama. On Linux, Ollama listens on `127.0.0.1`
 ## Step 8: Open WebUI configuration
 
 **Every answer says the retrieval service is unavailable**
-If `/query` passes in `./verify-install.sh --step 7`, look at the filter's `retrieval_url` (INSTALL.md step 8d). Older filters default to `http://host.docker.internal:8999/query`, which doesn't work with Docker on Linux. Set it to `http://retrieval-server:8999/query`, or delete the filter and import the current one.
+If `/query` passes in `./verify-install.sh --step 7`, look at the filter's `retrieval_url` (INSTALL.md step 8d). Older filters default to `http://host.docker.internal:8999/query`, which doesn't work with Docker on Linux. Set it to `http://retrieval-server:8999/query`, or replace the filter's code with the current one (end of INSTALL.md step 8c).
 
-**The community-brain filter doesn't appear after upload**
-Refresh the page. Then re-check Workspace → Functions; the filter should be in the list with a toggle. Some OWUI versions cache aggressively.
+**The community-brain filter doesn't appear after you save it**
+Refresh the page. Then re-check Settings → Functions; the filter should be in the list with a toggle.
 
 **Filter is uploaded but responses don't show `[corpus summary: ...]` header**
-The filter isn't attached to the active model. Either toggle it on globally (Workspace → Functions → toggle the filter) or attach it explicitly to the community-brain model (Workspace → Models → community-brain → Functions tab).
+The filter isn't attached to the active model. In Settings → Functions, switch the filter on, then switch on **Global** in its **More** menu. Or attach it to the community-brain model (Workspace → Models → community-brain → Filters).
 
 **Inference connection missing in Settings → Connections**
-Your `.env` block for the chosen mode isn't uncommented. Re-edit `.env`, then `docker compose restart open-webui`.
+Your `.env` block for the chosen mode wasn't uncommented when Open WebUI first started. It reads those values only then, so add the connection on that page.
 
-## Update path
+**The page loads, but chats hang or never show an answer**
+You probably open Open WebUI at another address than `http://127.0.0.1:3000` or `http://localhost:3000`, and `docker compose logs open-webui` says "is not an accepted origin". Add your address to `CORS_ALLOW_ORIGIN` in `.env` (see `.env.example`), then `docker compose up -d`.
+
+## Upgrading
+
+**Open WebUI doesn't answer right after an upgrade**
+It converts its database first, which can take a few minutes. Follow it with `docker compose logs -f open-webui`.
+
+**Open WebUI looks broken after an upgrade**
+Your browser still has the old version's files. Reload with Ctrl+F5 (Mac: Cmd+Shift+R).
 
 **Git pull conflicts on `docker-compose.yml`**
 You edited `docker-compose.yml` locally — possibly to expose a port to LAN, change OWUI version, etc. The release pipeline assumes the file is unmodified. Resolve by stashing your changes, pulling, and re-applying. If you want a permanent customization, document it in your own fork or in a side note.

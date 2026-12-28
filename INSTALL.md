@@ -12,7 +12,7 @@ The rest of this doc is written so an agent can drive it. Humans follow the same
 ## 0. Before You Start
 
 ### Hardware
-- **Minimum:** 8 GB RAM, ~5 GB free disk.
+- **Minimum:** 8 GB RAM, ~10 GB free disk (~15 GB while upgrading Open WebUI).
 - **For local-LLM mode (Option A in Step 5):** 24+ GB unified memory (Apple Silicon) or a beefy GPU (Linux). Cloud mode skips this requirement.
 
 ### Software prerequisites (all platforms)
@@ -30,7 +30,7 @@ Install Docker Desktop with WSL2 backend + Ubuntu, and run every command in this
 - **Option A — Local LLM** (Ollama with gpt-oss:20b). Free to run, requires 24+ GB unified memory.
 - **Option B — Cloud LLM** (OpenAI, OpenRouter, Anthropic, Gemini, etc.). You pay per query, no hardware requirement beyond the embedding model.
 
-You can switch between modes later by editing `.env` and restarting the stack.
+You can switch between modes later in Open WebUI, under Settings → Connections (Step 8a).
 
 ---
 
@@ -180,7 +180,7 @@ Verify:
 docker compose up -d
 ```
 
-This pulls the pinned `retrieval-server` and `open-webui` images (first run only; ~500 MB total) and starts both containers.
+This pulls the pinned `retrieval-server` and `open-webui` images (first run only; ~2 GB to download, ~7 GB on disk) and starts both containers. Open WebUI can take a few minutes to start the first time.
 
 Verify:
 ```bash
@@ -189,7 +189,7 @@ Verify:
 
 This checks:
 - Both containers running
-- Ports bound to `127.0.0.1` (not LAN-exposed)
+- Both ports bound to `127.0.0.1` (not LAN-exposed)
 - `/health` returns 200 with `distribution_mode: true`
 - `/health.schema_version` matches `corpus-manifest.json`
 - `/health.embedding_model` matches `corpus-manifest.json`
@@ -199,45 +199,53 @@ This checks:
 
 ## 8. Configure Open WebUI
 
-Open `http://127.0.0.1:3000` in your browser. First user becomes admin.
+Open `http://127.0.0.1:3000` in your browser and click **Get started**. Enter a name, an email address and a password, then click **Create Admin Account**. This account exists only on your computer: nothing is emailed, and the address doesn't have to be real. Write the password down, because there is no "forgot password" link.
+
+The first account is the administrator, and creating it closes sign-up for everyone else.
+
+"Settings" below means: click your initial at the bottom left, then **Settings**.
 
 ### 8a. Verify the inference connection (already auto-configured from .env)
 
-Settings → Connections.
+Settings → Connections (under "AI").
 
-- **Local mode (Option A):** the Ollama section should show your Ollama endpoint populated from `OLLAMA_BASE_URL`. Confirm the connection reports as available.
-- **Cloud mode (Option B):** the OpenAI section should show your endpoint and a redacted API key populated from `OPENAI_API_BASE_URL` and `OPENAI_API_KEY`. Confirm the connection reports as available.
+- **Local mode (Option A):** the list should show the address from `OLLAMA_BASE_URL`, marked "Ollama" and switched on.
+- **Cloud mode (Option B):** the list should show the address from `OPENAI_API_BASE_URL`, marked "OpenAI-Compatible" and switched on.
 
-**You do NOT paste credentials in the GUI.** They came in via `.env`. If a connection is missing here, return to Step 5 and verify the `.env` block for your chosen mode is uncommented and filled in.
+**You do NOT paste credentials in the GUI.** They came in via `.env`. Open WebUI reads these `.env` values only the first time it starts. To change a connection after that, change it on this page.
 
 ### 8b. Create the custom "community-brain" model
 
-Workspace → Models → New Model.
+Workspace (in the left sidebar) → Models → **+**.
 
 - **Name:** `community-brain`
 - **Base model:** `gpt-oss:20b` (local mode) or your cloud model (e.g. `anthropic/claude-sonnet-4.6`)
 - **System prompt:** open `inference-guidelines.md` (in this directory) and paste the entire file content into the system-prompt field.
-- Save.
+- Click **Save & Create**.
 
-### 8c. Upload + enable the filter
+### 8c. Add + enable the filter
 
-Workspace → Functions → Import Function.
+Settings → Functions (under "Capabilities") → **+**.
 
-- Select `community_brain_filter.py` from this directory.
-- After upload, find the filter in the list and:
-  - Toggle it ON globally, OR
-  - Attach it to the `community-brain` model from Step 8b.
+- **Function Name:** `Community Brain`. **Function Description:** anything, e.g. `Community Brain`.
+- Delete the example code, then paste the entire content of `community_brain_filter.py` (in this directory) in its place.
+- Click **Save**, then **Confirm**. The warning is there because a filter is a program that runs inside Open WebUI.
+- Back in the list, switch the filter on, then either:
+  - open its **More** menu (the three dots) and switch on **Global**, OR
+  - attach it to the `community-brain` model from Step 8b: edit the model and add it under **Filters**.
+
+To replace the filter's code later: **More** → **Edit**, paste the new code, **Save**.
 
 ### 8d. Configure the filter valves
 
-Open the filter's valve settings (the gear icon next to it in Workspace →
+Open the filter's valve settings (the gear icon next to it in Settings →
 Functions).
 
 - `retrieval_url` — defaults to `http://retrieval-server:8999/query`, which is
   correct for this compose stack. Leave it unless you moved the retrieval
   server. Older filters default to `http://host.docker.internal:8999/query`,
   which doesn't work with Docker on Linux. If you installed one, set the address
-  above, or delete the filter and import the current one (Step 8c).
+  above, or replace its code with the current one (end of Step 8c).
 - `api_key` — leave empty unless you put an authenticating proxy in front of
   the retrieval server.
 - `citation_guard` (new in v1.1.0) — `annotate` (default: appends an automated
@@ -245,8 +253,8 @@ Functions).
   are not in the retrieved context), `strip` (also redacts those tokens), or
   `off`.
 
-> **Re-uploading the filter resets ALL valves to their defaults.** After every
-> upload, set the ones you had changed again.
+> **Deleting the filter and adding it again resets ALL valves to their
+> defaults.** Set the ones you had changed again. Editing its code keeps them.
 
 ---
 
@@ -283,18 +291,41 @@ See [`docs/troubleshooting.md`](./docs/troubleshooting.md).
 
 ---
 
-## Updating to a new release
+## Upgrading
+
+New releases can bring a new corpus, a new retrieval server or a newer Open WebUI with its vendor's security updates ([release notes](https://github.com/open-webui/open-webui/releases)). Your accounts, chats and settings are kept.
+
+**1. Back up Open WebUI first.** This copies its data (about 1 GB, chats included, so keep it private) to `./open-webui-backup`:
+
+```bash
+docker compose stop open-webui && docker compose cp open-webui:/app/backend/data ./open-webui-backup
+```
+
+If you have an `open-webui-backup` folder from an earlier upgrade, rename or delete it before you run this.
+
+**2. Upgrade:**
 
 ```bash
 git pull
-./verify-install.sh --check-required-env  # warn if new required keys appeared in .env.example
-./download-corpus.sh                    # latest release; no-op if already extracted
-docker compose pull                     # grab new image SHAs from compose.yml
-docker compose up -d                    # restart with new images
-./verify-install.sh --post-install      # confirm green
+./verify-install.sh --check-required-env  # warn about new required keys, or a missing backup
+./download-corpus.sh                      # latest release; no-op if already extracted
+docker compose pull                       # download the new images
+docker compose up -d                      # restart with them
+./verify-install.sh --post-install        # confirm green
 ```
 
-6. If the release notes say the filter changed, re-upload
-   `community_brain_filter.py` in Open WebUI and re-set its valves (Step 8d).
-   **v1.1.0 changed the filter** — this step is required when upgrading from
-   v1.0.0.
+Open WebUI converts its database when it first starts, which can take a few minutes; don't stop it meanwhile. Then reload the page in your browser, and sign in again if it asks.
+
+If the release notes say the filter changed, replace its code too (end of Step 8c). v1.1.0 changed it.
+
+**Going back from Open WebUI 0.14.3 to 0.6.43** needs that backup, because the old version can't read the converted database. This deletes everything you did in Open WebUI since the backup, so check that `./open-webui-backup/webui.db` exists first:
+
+```bash
+git checkout 07d9b39 docker-compose.yml   # the last one with 0.6.43
+docker compose down --volumes             # deletes Open WebUI's data
+docker compose create
+docker compose cp ./open-webui-backup/. open-webui:/app/backend/data
+docker compose up -d
+```
+
+To upgrade again later, run `git checkout HEAD docker-compose.yml` first, then the two steps above.

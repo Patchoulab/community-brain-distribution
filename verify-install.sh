@@ -13,7 +13,9 @@
 #                                                # missing from local .env.
 #                                                # Does NOT compare commented-out
 #                                                # optional keys; those are
-#                                                # opt-in by design.
+#                                                # opt-in by design. Also
+#                                                # reminds you to back up before
+#                                                # Open WebUI changes version.
 
 set -uo pipefail   # NOT -e: we want to keep running after a single check fails
 
@@ -133,6 +135,17 @@ check_corpus() {
     ok "corpus-manifest.json present"
 }
 
+check_local_port() {
+    local service="$1" port="$2" expected="$3" binding
+    binding=$(docker compose port "$service" "$port" 2>/dev/null || echo "")
+    if [[ "$binding" == 127.0.0.1:* ]]; then
+        ok "${service} bound to 127.0.0.1"
+    else
+        bad "${service} binding looks wrong: ${binding}" \
+            "docker-compose.yml ports: should be \"${expected}\""
+    fi
+}
+
 check_stack_running() {
     local running
     running=$(docker compose ps --status running 2>/dev/null)
@@ -151,18 +164,27 @@ check_stack_running() {
     ok "open-webui container running"
 
     # Check 127.0.0.1 binding (not 0.0.0.0).
-    local rs_binding
-    rs_binding=$(docker compose port retrieval-server 8999 2>/dev/null || echo "")
-    if [[ "$rs_binding" == *"127.0.0.1"* ]]; then
-        ok "retrieval-server bound to 127.0.0.1"
-    else
-        bad "retrieval-server binding looks wrong: ${rs_binding}" \
-            "compose.yml ports: should be \"127.0.0.1:8999:8999\""
-    fi
+    check_local_port retrieval-server 8999 "127.0.0.1:8999:8999"
+    check_local_port open-webui 8080 "127.0.0.1:3000:8080"
+}
+
+# Does a service answer? If its container runs, give it time to start.
+answers() {
+    local service="$1" url="$2" seconds="$3" end
+    curl -sf -m 5 "$url" -o /dev/null && return
+    grep -q "$service" <<< "$(docker compose ps --status running 2>/dev/null)" || return
+    echo "    waiting up to ${seconds} seconds for ${service} to start"
+    end=$((SECONDS + seconds))
+    while (( SECONDS < end )); do
+        sleep 1
+        curl -sf -m 5 "$url" -o /dev/null && return
+    done
+    return 1
 }
 
 check_health_and_manifest_match() {
     local health_json
+    answers retrieval-server http://127.0.0.1:8999/health 30
     health_json=$(curl -sf http://127.0.0.1:8999/health 2>/dev/null || echo "")
     if [[ -z "$health_json" ]]; then
         bad "/health unreachable on 127.0.0.1:8999" \
@@ -242,11 +264,47 @@ check_query_answers() {
 }
 
 check_owui_reachable() {
-    if curl -sf http://127.0.0.1:3000 -o /dev/null; then
+    # A first start, or the first one after an upgrade, can take a few minutes.
+    if answers open-webui http://127.0.0.1:3000/health 180; then
         ok "Open WebUI reachable on 127.0.0.1:3000"
+        check_owui_version
     else
         bad "Open WebUI not reachable on 127.0.0.1:3000" \
             "check: docker compose logs open-webui"
+    fi
+}
+
+# Empty if docker-compose.yml has another image, by the user's choice.
+owui_expected_version() {
+    sed -nE 's|^ *image: ghcr\.io/open-webui/open-webui:v([0-9.]+)@.*|\1|p' docker-compose.yml
+}
+
+owui_running_version() {
+    curl -sf -m 5 http://127.0.0.1:3000/api/version | jq -r '.version'
+}
+
+# Runs after `git pull` and before the new version starts. The backup command
+# stops Open WebUI, so this passes once the backup is made.
+check_owui_backup() {
+    local expected actual
+    expected=$(owui_expected_version)
+    actual=$(owui_running_version)
+    if [[ -n "$expected" && -n "$actual" && "$actual" != "$expected" ]]; then
+        bad "Open WebUI will change from version ${actual} to ${expected}: back up its data first" \
+            "docker compose stop open-webui && docker compose cp open-webui:/app/backend/data ./open-webui-backup"
+    fi
+}
+
+check_owui_version() {
+    local expected actual
+    expected=$(owui_expected_version)
+    [[ -n "$expected" ]] || return 0
+    actual=$(owui_running_version)
+    if [[ "$actual" == "$expected" ]]; then
+        ok "Open WebUI is version ${expected}"
+    else
+        bad "Open WebUI is version ${actual:-unknown}, docker-compose.yml has ${expected}" \
+            "run: docker compose pull && docker compose up -d"
     fi
 }
 
@@ -320,7 +378,8 @@ case "$MODE" in
             else
                 ok ".env has all required keys from .env.example"
             fi
-        fi ;;
+        fi
+        check_owui_backup ;;
 esac
 
 echo
