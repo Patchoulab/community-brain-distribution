@@ -163,7 +163,7 @@ Verify:
 ./download-corpus.sh
 ```
 
-This fetches ~600-900 MB and extracts to `./corpus/`. On second run with the same version, it short-circuits to a no-op.
+This downloads about 15 MB and extracts it to `./corpus/` (about 25 MB). On second run with the same version, it short-circuits to a no-op.
 
 If you ever need to roll back, `./corpus.previous/` keeps the immediately-prior version.
 
@@ -318,7 +318,23 @@ Open WebUI converts its database when it first starts, which can take a few minu
 
 If the release notes say the filter changed, replace its code too (end of Step 8c). v1.1.0 changed it.
 
-**Going back from Open WebUI 0.14.3 to 0.6.43** needs that backup, because the old version can't read the converted database. This deletes everything you did in Open WebUI since the backup, so check that `./open-webui-backup/webui.db` exists first:
+### New in retrieval server 1.2.0
+
+It replaces version 0.5.0. If you only use Open WebUI, there is nothing to change: your corpus, chats, settings and filter keep working, and searches give the same results.
+
+- **Security updates.** The old server was built on 2026-09-01. The new one has the fixes published since then. Some known vulnerabilities in its Debian system packages remain.
+- **It only answers to the names it knows:** `localhost`, `127.0.0.1`, `retrieval-server` and `host.docker.internal`. The old one answered to any name, which can let a website you visit read your corpus through your browser. If you call port 8999 by another name, such as your own proxy's or your computer's network address, you now get error 400 until you [add that name](./docs/troubleshooting.md#step-7-stack-startup).
+
+### Going back
+
+**From retrieval server 1.2.0 to 0.5.0.** You don't need the backup, and you keep everything:
+
+```bash
+git checkout 9cfdcdc docker-compose.yml   # the last one with 0.5.0
+docker compose up -d
+```
+
+**From Open WebUI 0.14.3 to 0.6.43.** This needs the backup, because the old version can't read the converted database. It also brings back retrieval server 0.5.0. This deletes everything you did in Open WebUI since the backup, so check that `./open-webui-backup/webui.db` exists first:
 
 ```bash
 git checkout 07d9b39 docker-compose.yml   # the last one with 0.6.43
@@ -328,4 +344,4 @@ docker compose cp ./open-webui-backup/. open-webui:/app/backend/data
 docker compose up -d
 ```
 
-To upgrade again later, run `git checkout HEAD docker-compose.yml` first, then the two steps above.
+**To upgrade again later,** run `git checkout HEAD docker-compose.yml` first, then steps 1 and 2 above.

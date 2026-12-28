@@ -38,6 +38,18 @@ The corpus is missing the FTS index. Re-run `./download-corpus.sh`. If it still 
 **retrieval-server starts but `/health` is unreachable**
 Check ports aren't taken: `lsof -iTCP:8999 -sTCP:LISTEN`. If a stale process holds the port, kill it.
 
+**Port 8999 answers with error 400: "This server does not answer to this host name"**
+Since version 1.2.0, the retrieval server only answers to `localhost`, `127.0.0.1`, `retrieval-server` and `host.docker.internal`. Use one of those, or add your own name (or your computer's network address) in `.env`, then run `docker compose up -d`:
+
+```
+RETRIEVAL_ALLOWED_HOSTS=localhost,127.0.0.1,retrieval-server,host.docker.internal,brain.example.com
+```
+
+Your list replaces the default, so keep the first four: Open WebUI and `./verify-install.sh` use them. `docker compose logs retrieval-server` shows the name that was refused.
+
+**retrieval-server keeps restarting, and its log says "use host names only"**
+`RETRIEVAL_ALLOWED_HOSTS` in `.env` has an `http://` or a port in it. Write names only, separated by commas, then run `docker compose up -d`.
+
 **`/health.embedding_model` doesn't match manifest**
 Your `.env` has a `COMMUNITY_BRAIN_EMBED_MODEL` override that disagrees with the corpus's embedding model. Comment out the override (or set it to match the manifest's value).
 
@@ -47,7 +59,7 @@ The retrieval server can't reach Ollama. On Linux, Ollama listens on `127.0.0.1`
 ## Step 8: Open WebUI configuration
 
 **Every answer says the retrieval service is unavailable**
-If `/query` passes in `./verify-install.sh --step 7`, look at the filter's `retrieval_url` (INSTALL.md step 8d). Older filters default to `http://host.docker.internal:8999/query`, which doesn't work with Docker on Linux. Set it to `http://retrieval-server:8999/query`, or replace the filter's code with the current one (end of INSTALL.md step 8c).
+If `/query` passes in `./verify-install.sh --step 7`, look at the filter's `retrieval_url` (INSTALL.md step 8d). Older filters default to `http://host.docker.internal:8999/query`, which doesn't work with Docker on Linux. Set it to `http://retrieval-server:8999/query`, or replace the filter's code with the current one (end of INSTALL.md step 8c). If you set `RETRIEVAL_ALLOWED_HOSTS` in `.env`, the name in `retrieval_url` must be in that list.
 
 **The community-brain filter doesn't appear after you save it**
 Refresh the page. Then re-check Settings → Functions; the filter should be in the list with a toggle.
@@ -70,4 +82,4 @@ It converts its database first, which can take a few minutes. Follow it with `do
 Your browser still has the old version's files. Reload with Ctrl+F5 (Mac: Cmd+Shift+R).
 
 **Git pull conflicts on `docker-compose.yml`**
-You edited `docker-compose.yml` locally — possibly to expose a port to LAN, change OWUI version, etc. The release pipeline assumes the file is unmodified. Resolve by stashing your changes, pulling, and re-applying. If you want a permanent customization, document it in your own fork or in a side note.
+You edited `docker-compose.yml` locally — possibly to expose a port to LAN, change OWUI version, etc. The release pipeline assumes the file is unmodified. Resolve by stashing your changes, pulling, and re-applying. If you opened port 8999 to your network, also add the name or address you use to `RETRIEVAL_ALLOWED_HOSTS` (see step 7 above). If you want a permanent customization, document it in your own fork or in a side note.

@@ -1,19 +1,21 @@
 # Community Brain — Tier B Distribution
 # ----------------------------------------------------------------------
 # Self-host stack for recipients. All services bind to 127.0.0.1 only.
-# Image SHAs are pinned for reproducibility; CI bumps them via PR when
-# the operator cuts a new release.
+# Images are pinned by digest, so everyone runs exactly the tested ones.
 
 services:
   retrieval-server:
-    # SHA bumped by .github/workflows/build-retrieval-image.yml in the
-    # operator repo on `tier-b-retrieval-v*` tag.
-    image: ghcr.io/hopchouinard/community-brain-retrieval@sha256:ceb3b08de5947b3c0c9e458ce50c8d28111b4df1d818ad1fabb0add5d39765c4
+    # Version 1.2.0 (multi-arch: amd64 + arm64). A published version is never
+    # replaced: a change gets a new version, with its own digest. When you
+    # change this, update "Upgrading" in INSTALL.md and scripts/verify.sh too.
+    image: ghcr.io/patchoulab/community-brain-retrieval@sha256:4ad1f55ef579cd67e3d7f7a4651ec960e2694f2f52b1d326b49fa576ee5a541e
     environment:
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL}
       COMMUNITY_BRAIN_EMBED_MODEL: ${COMMUNITY_BRAIN_EMBED_MODEL:-nomic-embed-text}
       COMMUNITY_BRAIN_DISTRIBUTION_MODE: "true"
       LANCEDB_PATH: /data/lancedb/nomic-v1
+      # The host names it answers to. Empty means its default: see .env.example.
+      RETRIEVAL_ALLOWED_HOSTS: ${RETRIEVAL_ALLOWED_HOSTS:-}
     volumes:
       # Corpus directory: ./corpus/lancedb/nomic-v1/chunks.lance/...
       # Mounts at /data so LANCEDB_PATH resolves correctly.
