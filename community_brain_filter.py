@@ -473,7 +473,7 @@ class Filter:
 
     class Valves(BaseModel):
         retrieval_url: str = Field(
-            default="http://host.docker.internal:8999/query",
+            default="http://retrieval-server:8999/query",
             description="Community Brain retrieval server endpoint",
         )
         api_key: str = Field(

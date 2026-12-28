@@ -1,8 +1,9 @@
 """INSTALL.md step 8 through Open WebUI's API. Usage: ask_open_webui.py FILTER
 
-Creates the first (admin) account, imports and enables the filter, sets its
-retrieval_url as step 8d says, then asks a question. mock_ollama.py answers with
-the prompt it received, so the answer shows whether the filter added sources.
+Creates the first (admin) account, imports and enables the filter, then asks a
+question. The filter keeps its default retrieval_url, as step 8d says.
+mock_ollama.py answers with the prompt it received, so the answer shows whether
+the filter added sources.
 Prints no transcript text: CI logs are public.
 """
 from __future__ import annotations
@@ -47,11 +48,12 @@ call(
 )
 call(f"{function}/toggle", {})
 call(f"{function}/toggle/global", {})
-call(
-    f"{function}/valves/update",
-    # min_score 0: the mock's zero vectors score 0 against every chunk.
-    {"retrieval_url": "http://retrieval-server:8999/query", "min_score": 0},
-)
+# min_score 0: the mock's zero vectors score 0 against every chunk.
+call(f"{function}/valves/update", {"min_score": 0})
+saved = call(f"{function}/valves")
+if saved != {"min_score": 0}:
+    sys.exit(f"ERROR: Open WebUI saved more than min_score: {saved}")
+address = call(f"{function}/valves/spec")["properties"]["retrieval_url"]["default"]
 
 models = [model["id"] for model in call("/api/models")["data"]]
 if "echo:latest" not in models:
@@ -68,4 +70,4 @@ answer = call(
 for expected in ("[corpus summary: of the 5 retrieved chunks", "[SOURCE 5 — chunk_id: "):
     if expected not in answer:
         sys.exit(f"ERROR: the filter did not add {expected!r} to the prompt")
-print("ok: the filter gave the model 5 sources from the corpus")
+print(f"ok: the filter gave the model 5 sources from the corpus, using its default {address}")

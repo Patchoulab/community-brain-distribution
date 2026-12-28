@@ -47,7 +47,7 @@ The retrieval server can't reach Ollama. On Linux, Ollama listens on `127.0.0.1`
 ## Step 8: Open WebUI configuration
 
 **Every answer says the retrieval service is unavailable**
-On Linux, the filter's default `retrieval_url` doesn't work. Set it to `http://retrieval-server:8999/query` (INSTALL.md step 8d).
+If `/query` passes in `./verify-install.sh --step 7`, look at the filter's `retrieval_url` (INSTALL.md step 8d). Older filters default to `http://host.docker.internal:8999/query`, which doesn't work with Docker on Linux. Set it to `http://retrieval-server:8999/query`, or delete the filter and import the current one.
 
 **The community-brain filter doesn't appear after upload**
 Refresh the page. Then re-check Workspace → Functions; the filter should be in the list with a toggle. Some OWUI versions cache aggressively.

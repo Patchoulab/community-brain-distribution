@@ -233,10 +233,11 @@ Workspace → Functions → Import Function.
 Open the filter's valve settings (the gear icon next to it in Workspace →
 Functions).
 
-- `retrieval_url` — set it to `http://retrieval-server:8999/query`, which works
-  on every platform. The default, `http://host.docker.internal:8999/query`,
-  works with Docker Desktop but not with Docker on Linux, where every answer
-  would say that retrieval is unavailable.
+- `retrieval_url` — defaults to `http://retrieval-server:8999/query`, which is
+  correct for this compose stack. Leave it unless you moved the retrieval
+  server. Older filters default to `http://host.docker.internal:8999/query`,
+  which doesn't work with Docker on Linux. If you installed one, set the address
+  above, or delete the filter and import the current one (Step 8c).
 - `api_key` — leave empty unless you put an authenticating proxy in front of
   the retrieval server.
 - `citation_guard` (new in v1.1.0) — `annotate` (default: appends an automated
@@ -244,8 +245,8 @@ Functions).
   are not in the retrieved context), `strip` (also redacts those tokens), or
   `off`.
 
-> **Re-uploading the filter resets ALL valves to their defaults.** Re-set
-> `retrieval_url`, `api_key`, and `citation_guard` after every upload.
+> **Re-uploading the filter resets ALL valves to their defaults.** After every
+> upload, set the ones you had changed again.
 
 ---
 
