@@ -36,7 +36,7 @@ services:
     # replaced this line with :main; it now installs the file as it is.
     # NOTE: the placeholder's literal token is deliberately not written out
     # above, so a repo-wide scan for unfilled placeholders stays clean.
-    image: ghcr.io/open-webui/open-webui@sha256:9cb724e0bc84f05ba2f81a3da5f53f5add07e1001065d83f3b6b70b9a9eeef19
+    image: ghcr.io/open-webui/open-webui@sha256:9cb724e0bc84f05ba2f81a3da5f53f5add07e1001065d83f3b6b70b9a9eeef18
     # env_file passes .env contents directly. Commented-out variables in
     # .env simply don't enter the container env, so OWUI's defaults
     # apply. Required values are forced via shell-substitution below
