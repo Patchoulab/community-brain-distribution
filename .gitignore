@@ -11,6 +11,7 @@
 /corpus/
 /corpus.previous/
 /open-webui-data/
+/open-webui-backup/
 
 # Python local-dev artifacts (only relevant if recipients muck around)
 __pycache__/

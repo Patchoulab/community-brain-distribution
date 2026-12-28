@@ -31,6 +31,11 @@ jobs:
       - run: scripts/verify.sh checks
 
   install:
+    name: ${{ matrix.test }}
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [install, upgrade]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -38,7 +43,7 @@ jobs:
         with:
           fetch-depth: 2 # a pull request's merge commit and its base
           persist-credentials: false
-      - name: Does this change need the install test?
+      - name: Does this change need the install tests?
         id: changes
         # Only documents skip it. Anything else, or no list of files, runs it.
         run: |
@@ -54,9 +59,9 @@ jobs:
             done <<< "$files"
           fi
           echo "needed=$needed" | tee -a "$GITHUB_OUTPUT"
-      - name: Install this commit and ask it a question
+      - name: Install this commit, or upgrade to it, and ask it a question
         if: steps.changes.outputs.needed != 'false'
-        run: scripts/verify.sh install
+        run: scripts/verify.sh ${{ matrix.test }}
         env:
           # download-corpus.sh uses gh, which refuses to run without a login even
           # for public releases. The images are pulled without any credentials.
