@@ -165,7 +165,7 @@ Verify:
 
 This downloads about 15 MB and extracts it to `./corpus/` (about 25 MB). On second run with the same version, it short-circuits to a no-op.
 
-If you ever need to roll back, `./corpus.previous/` keeps the immediately-prior version.
+If you ever need to roll back, `./corpus.previous/` keeps the immediately-prior version. After you swap the two folders, run `docker compose restart retrieval-server`: a running server keeps the folder it started with.
 
 Verify:
 ```bash

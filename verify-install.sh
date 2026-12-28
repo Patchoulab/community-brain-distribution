@@ -231,6 +231,21 @@ check_health_and_manifest_match() {
     fi
 }
 
+# /data in the container is the ./corpus it started with. After an update that
+# can be a folder that was moved away or deleted since.
+check_server_uses_corpus() {
+    local served
+    [[ -f ./corpus/corpus-manifest.json ]] || return  # already reported by check_corpus
+    grep -q retrieval-server <<< "$(docker compose ps --status running 2>/dev/null)" || return
+    served=$(docker compose exec -T retrieval-server cat /data/corpus-manifest.json 2>/dev/null)
+    if [[ "$served" == "$(cat ./corpus/corpus-manifest.json)" ]]; then
+        ok "retrieval-server uses the corpus in ./corpus"
+    else
+        bad "retrieval-server does not use the corpus in ./corpus, but an older or deleted one" \
+            "run: docker compose restart retrieval-server"
+    fi
+}
+
 check_sessions_count_matches_manifest() {
     if [[ ! -f ./corpus/corpus-manifest.json ]]; then return; fi
     if ! command -v jq >/dev/null 2>&1; then return; fi
@@ -247,7 +262,7 @@ check_sessions_count_matches_manifest() {
         ok "/sessions count matches manifest (${expected})"
     else
         bad "/sessions count mismatch: server=${actual} manifest=${expected}" \
-            "corpus mount may be wrong; check docker compose config"
+            "run: docker compose restart retrieval-server"
     fi
 }
 
@@ -315,7 +330,7 @@ run_step_2() { check_ollama; }
 run_step_4() { [[ -d .git ]] && ok "in a git checkout" || bad "not a git checkout" "git clone the distribution repo, then cd in"; }
 run_step_5() { check_env_file; }
 run_step_6() { check_corpus; }
-run_step_7() { check_stack_running; check_health_and_manifest_match; check_query_answers; }
+run_step_7() { check_stack_running; check_health_and_manifest_match; check_server_uses_corpus; check_query_answers; }
 
 run_post_install() {
     check_docker
@@ -324,6 +339,7 @@ run_post_install() {
     check_corpus
     check_stack_running
     check_health_and_manifest_match
+    check_server_uses_corpus
     check_sessions_count_matches_manifest
     check_query_answers
     check_owui_reachable

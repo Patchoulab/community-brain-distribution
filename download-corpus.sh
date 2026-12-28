@@ -7,7 +7,8 @@
 #
 # Idempotent: re-running when the target version is already extracted exits 0
 # without re-fetching. Rollback rotation: existing ./corpus/ is moved to
-# ./corpus.previous/ (one level kept).
+# ./corpus.previous/ (one level kept). If this folder's retrieval-server is
+# running, it is restarted to use the new corpus; Open WebUI is left alone.
 #
 # Per spec §5.5.
 
@@ -34,6 +35,20 @@ sha256_of() {
     else
         log "ERROR: neither sha256sum nor shasum found; install one"
         exit 2
+    fi
+}
+
+# A running server keeps using the folder it started with, even after that was
+# moved or deleted, and `docker compose up -d` doesn't restart it for that. Does
+# nothing if Docker is missing or stopped, or if the server isn't running.
+restart_running_server() {
+    local running
+    running=$(docker compose ps --status running --services 2>/dev/null) || return 0
+    grep -qx retrieval-server <<< "$running" || return 0
+    log "restarting retrieval-server, so it uses the new corpus"
+    if ! docker compose restart retrieval-server >/dev/null 2>&1; then
+        log "WARNING: that failed, so it still uses the old corpus. Run:"
+        log "  docker compose restart retrieval-server"
     fi
 }
 
@@ -116,3 +131,4 @@ cp "$TMP/corpus-manifest.json" "${CORPUS_DIR}/corpus-manifest.json"
 log "corpus ${CORPUS_VERSION} ready"
 log "  $(ls -lh "${CORPUS_DIR}/corpus-manifest.json" | awk '{print $5, $9}')"
 log "  $(du -sh "${CORPUS_DIR}/lancedb" 2>/dev/null || true)"
+restart_running_server
