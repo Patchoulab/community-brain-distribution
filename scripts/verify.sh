@@ -4,12 +4,15 @@
 #   scripts/verify.sh checks    lint, tests, image pins (seconds)
 #   scripts/verify.sh install   install the committed HEAD as a new user would,
 #                               then ask it a question (a minute or two)
-#   scripts/verify.sh upgrade   upgrade Open WebUI from its previous version, then
-#                               go back, and look for the user's data each time
-#                               (a minute or two)
+#   scripts/verify.sh upgrade   install the previous version, upgrade it to the
+#                               committed HEAD, then go back, and look for the
+#                               user's data each time (a minute or two)
+#   scripts/verify.sh upgrade-open-webui
+#                               the same from Open WebUI 0.6.43, whose database
+#                               needs the backup to go back (two minutes)
 #   scripts/verify.sh           all of them
 #
-# `install` and `upgrade` work in a temporary clone with their own compose
+# All but `checks` work in a temporary clone with their own compose
 # project, so your ./corpus, .env and Open WebUI data are never touched. They do
 # need ports 3000 and 8999, so stop your own stack first. `gh` must be logged in,
 # as for users.
@@ -19,9 +22,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$(mktemp -d)"
 CLONE="$WORK/community-brain-distribution"
-# What users upgrade from. When docker-compose.yml gets a new version, put the
-# version it replaces here.
-OLD_OPEN_WEBUI=ghcr.io/open-webui/open-webui:v0.6.43@sha256:9cb724e0bc84f05ba2f81a3da5f53f5add07e1001065d83f3b6b70b9a9eeef19
+# What users upgrade from: the commits that INSTALL.md, "Going back", names. When
+# docker-compose.yml gets a new version, put the last commit without it here.
+PREVIOUS=9cfdcdc       # retrieval server 0.5.0, Open WebUI 0.14.3
+OLD_OPEN_WEBUI=07d9b39 # retrieval server 0.5.0, Open WebUI 0.6.43
+# Names that work without RETRIEVAL_ALLOWED_HOSTS, as .env.example says.
+DEFAULT_HOSTS=(localhost:8999 127.0.0.1:8999 retrieval-server:8999 host.docker.internal:8999)
 MOCK_PORT=11499
 MOCK_PID=""
 STACK_UP=""
@@ -48,10 +54,8 @@ trap cleanup EXIT
 
 step() { printf '\n== %s\n' "$*"; }
 
-# A fresh clone of HEAD with .env filled in as INSTALL.md step 5 says.
-clone_as_new_user() {
-    [[ -d "$CLONE" ]] && return
-    git clone --quiet --depth 1 "file://$ROOT" "$CLONE"
+# .env as INSTALL.md step 5 says.
+fill_in_env() {
     sed -e "s|^OLLAMA_BASE_URL=.*|OLLAMA_BASE_URL=http://host.docker.internal:${MOCK_PORT}|" \
         -e "s|^WEBUI_SECRET_KEY=$|WEBUI_SECRET_KEY=$(openssl rand -hex 32)|" \
         -e "s|^# INFERENCE_LOCAL_MODEL=|INFERENCE_LOCAL_MODEL=|" \
@@ -60,6 +64,26 @@ clone_as_new_user() {
     # asks Hugging Face for a newer copy at each start; HF_HUB_OFFLINE=1 skips
     # that, so a slow Hugging Face can't fail an unrelated pull request.
     echo "HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-0}" >> "$CLONE/.env"
+}
+
+# A fresh clone of HEAD.
+clone_as_new_user() {
+    CLONE="$WORK/community-brain-distribution"
+    [[ -d "$CLONE" ]] && return
+    git clone --quiet --depth 1 "file://$ROOT" "$CLONE"
+    fill_in_env
+}
+
+# A clone from when commit $1 was the newest: `git pull` there brings HEAD.
+clone_as_user_of() {
+    CLONE="$WORK/installed-at-$1"
+    if [[ ! -d "$WORK/origin.git" ]]; then
+        git init --quiet --bare --initial-branch main "$WORK/origin.git"
+        git -C "$ROOT" push --quiet --no-verify "$WORK/origin.git" HEAD:refs/heads/main
+    fi
+    git clone --quiet "$WORK/origin.git" "$CLONE"
+    git -C "$CLONE" reset --quiet --hard "$1"
+    fill_in_env
 }
 
 start_mock_ollama() {
@@ -140,6 +164,22 @@ wait_for() {
         "$1" 2>"$WORK/wait.log" || { tail -1 "$WORK/wait.log" >&2; return 1; }
 }
 
+# expect_status STATUS NAME...: the retrieval server's answer to these host names.
+expect_status() {
+    local expected="$1" name status
+    shift
+    for name in "$@"; do
+        status="$(curl -s -o /dev/null -w '%{http_code}' -H "Host: $name" http://127.0.0.1:8999/health)"
+        echo "$name: HTTP $status"
+        [[ "$status" == "$expected" ]]
+    done
+}
+
+versions() {
+    echo "retrieval server $(curl -sf http://127.0.0.1:8999/health | jq -r .server_version)," \
+        "Open WebUI $(curl -sf http://127.0.0.1:3000/api/version | jq -r .version)"
+}
+
 install() {
     local route status
     clone_as_new_user
@@ -176,63 +216,105 @@ install() {
         return 1
     fi
     echo "ok"
+
+    step "The retrieval server refuses other host names, until .env has them"
+    expect_status 200 "${DEFAULT_HOSTS[@]}"
+    expect_status 400 brain.example.com other.example.com
+    sed -i.bak "s|^# RETRIEVAL_ALLOWED_HOSTS=|RETRIEVAL_ALLOWED_HOSTS=|" .env
+    docker compose up -d
+    wait_for http://127.0.0.1:8999/health
+    expect_status 200 "${DEFAULT_HOSTS[@]}" brain.example.com
+    expect_status 400 other.example.com
     docker compose down --volumes
 }
 
-use_old_open_webui() {
-    sed -i.new "s|image: ghcr.io/open-webui/.*|image: $OLD_OPEN_WEBUI|" docker-compose.yml
-    grep -qxF "$OLD_OPEN_WEBUI" <<< "$(docker compose config --images)"
+back_up() {
+    docker compose stop open-webui && docker compose cp open-webui:/app/backend/data ./open-webui-backup
 }
 
-# The commands are the ones in INSTALL.md, "Upgrading", except that this swaps
-# the image itself instead of using git: a shallow clone has no older commit.
+# The user's data is there, and a question gets an answer from the corpus.
+check_user_data() {
+    local corpus=corpus
+    python3 "$ROOT/tests/upgrade_open_webui.py" check
+    # download-corpus.sh keeps the old corpus next to a newer one.
+    [[ ! -d corpus.previous ]] || corpus=corpus.previous
+    diff -rq "$WORK/corpus-before" "$corpus"
+    cmp "$WORK/env-before" .env
+    echo "ok: .env and the user's corpus (now in ./$corpus) are unchanged"
+}
+
+# upgrade COMMIT CORPUS: from an install of that commit, with that corpus. The
+# commands are the ones in INSTALL.md, "Upgrading".
 upgrade() {
-    clone_as_new_user
+    local from="$1" before after
+    clone_as_user_of "$from"
     cd "$CLONE"
     start_mock_ollama
-    ./download-corpus.sh
 
-    step "Starting the previous Open WebUI, with a user's data"
+    step "Installing $(git log -1 --format='%h of %cs'), with a user's data"
+    CORPUS_VERSION="$2" ./download-corpus.sh
     forget_registry_logins
     STACK_UP=1
-    docker compose pull --quiet
-    use_old_open_webui
     docker compose pull --quiet
     docker compose up --detach
     wait_for http://127.0.0.1:8999/health
     wait_for http://127.0.0.1:3000/health
-    curl -sf http://127.0.0.1:3000/api/version && echo
     python3 "$ROOT/tests/ask_open_webui.py" community_brain_filter.py
     python3 "$ROOT/tests/upgrade_open_webui.py" save
+    rm -rf "$WORK/corpus-before"
+    cp -R corpus "$WORK/corpus-before"
+    cp .env "$WORK/env-before"
+    before="$(versions)"
+    echo "$before"
 
     step "Backing up, then upgrading"
-    git checkout --quiet docker-compose.yml
-    if ./verify-install.sh --check-required-env; then
-        echo "ERROR: no reminder to back up before the upgrade" >&2
-        return 1
+    if [[ "$from" == "$OLD_OPEN_WEBUI" ]]; then
+        # As a user who forgets the backup.
+        git pull --quiet
+        if ./verify-install.sh --check-required-env; then
+            echo "ERROR: no reminder to back up before the upgrade" >&2
+            return 1
+        fi
+        back_up
+    else
+        back_up
+        git pull --quiet
     fi
-    docker compose stop open-webui && docker compose cp open-webui:/app/backend/data ./open-webui-backup
+    [[ "$(git rev-parse HEAD)" == "$(git -C "$ROOT" rev-parse HEAD)" ]]
     ./verify-install.sh --check-required-env
+    ./download-corpus.sh
+    docker compose pull --quiet
     docker compose up -d
     ./verify-install.sh --post-install
-    python3 "$ROOT/tests/upgrade_open_webui.py" check
+    after="$(versions)"
+    echo "$before -> $after"
+    [[ "$after" != "$before" ]]
+    check_user_data
+    expect_status 200 "${DEFAULT_HOSTS[@]}"
+    expect_status 400 brain.example.com
 
-    step "Going back to the previous version, with the backup"
-    use_old_open_webui
-    docker compose down --volumes
-    docker compose create
-    docker compose cp ./open-webui-backup/. open-webui:/app/backend/data
+    step "Going back to the previous version"
+    git checkout "$from" docker-compose.yml
+    if [[ "$from" == "$OLD_OPEN_WEBUI" ]]; then
+        docker compose down --volumes
+        docker compose create
+        docker compose cp ./open-webui-backup/. open-webui:/app/backend/data
+    fi
     docker compose up -d
     ./verify-install.sh --post-install
-    curl -sf http://127.0.0.1:3000/api/version && echo
-    python3 "$ROOT/tests/upgrade_open_webui.py" check
+    after="$(versions)"
+    echo "$after"
+    [[ "$after" == "$before" ]]
+    check_user_data
     docker compose down --volumes
 }
 
 case "${1:-all}" in
     checks)  checks ;;
     install) install ;;
-    upgrade) upgrade ;;
-    all)     checks; install; upgrade ;;
-    *)       echo "usage: $0 [checks|install|upgrade]" >&2; exit 2 ;;
+    # The newest corpus stays as it is; the older one is replaced on the way.
+    upgrade) upgrade "$PREVIOUS" latest ;;
+    upgrade-open-webui) upgrade "$OLD_OPEN_WEBUI" v1.1.0 ;;
+    all)     checks; install; upgrade "$PREVIOUS" latest; upgrade "$OLD_OPEN_WEBUI" v1.1.0 ;;
+    *)       echo "usage: $0 [checks|install|upgrade|upgrade-open-webui]" >&2; exit 2 ;;
 esac

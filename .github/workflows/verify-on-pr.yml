@@ -35,13 +35,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [install, upgrade]
+        test: [install, upgrade, upgrade-open-webui]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2 # a pull request's merge commit and its base
+          fetch-depth: 0 # upgrades start from older commits
           persist-credentials: false
       - name: Does this change need the install tests?
         id: changes
