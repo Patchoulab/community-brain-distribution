@@ -5,6 +5,7 @@ chunks from the Community Brain retrieval server, and injects them as
 context for the LLM.
 
 Install: Copy this file's content into Open WebUI → Functions → Create Filter.
+Works on Open WebUI 0.6.43 and later.
 """
 
 from __future__ import annotations
@@ -616,15 +617,15 @@ class Filter:
             "Return only the unavailable notice."
         )
 
-    def _retrieve_chunks(self, question: str) -> tuple[str, list[dict], dict | None]:
+    async def _retrieve_chunks(self, question: str) -> tuple[str, list[dict], dict | None]:
         """Call the retrieval server. Returns (status, chunks, metadata_summary).
 
         status is one of: "ok", "no_results", "error"
         metadata_summary is the metadata_summary field from the /query response (or None).
         """
         try:
-            with httpx.Client(timeout=self.valves.timeout_seconds) as client:
-                response = client.post(
+            async with httpx.AsyncClient(timeout=self.valves.timeout_seconds) as client:
+                response = await client.post(
                     self.valves.retrieval_url,
                     json={"question": question, "top_k": self.valves.top_k},
                     headers={"X-API-Key": self.valves.api_key},
@@ -670,7 +671,7 @@ class Filter:
         while len(self._grounding_by_chat) > _GROUNDING_STASH_MAX:
             self._grounding_by_chat.popitem(last=False)
 
-    def inlet(self, body: dict, __user__: Optional[dict] = None) -> dict:
+    async def inlet(self, body: dict, __user__: Optional[dict] = None) -> dict:
         """Pre-process: inject retrieved transcript context into the message list."""
         if not self.valves.enabled:
             return body
@@ -697,7 +698,7 @@ class Filter:
         question = "\n".join(m["content"] for m in recent_user)
 
         # Retrieve chunks
-        status, chunks, metadata_summary = self._retrieve_chunks(question)
+        status, chunks, metadata_summary = await self._retrieve_chunks(question)
 
         # Build the appropriate system message
         if status == "ok":
@@ -722,7 +723,7 @@ class Filter:
         body["messages"] = messages
         return body
 
-    def outlet(self, body: dict, __user__: Optional[dict] = None) -> dict:
+    async def outlet(self, body: dict, __user__: Optional[dict] = None) -> dict:
         """Post-generation grounding guard (v5 D8-D10).
 
         Verifies session dates, [SOURCE N] references, and chunk_id-shaped
