@@ -50,7 +50,7 @@ call(f"{function}/toggle/global", {})
 call(
     f"{function}/valves/update",
     # min_score 0: the mock's zero vectors score 0 against every chunk.
-    {"retrieval_url": "http://retrieval-server:8999/query", "min_score": 0},
+    {"min_score": 0},
 )
 
 models = [model["id"] for model in call("/api/models")["data"]]
