@@ -18,6 +18,9 @@ Ollama service isn't running. macOS: open the Ollama app. Linux: `ollama serve` 
 **"gh: command not found"**
 Install GitHub CLI: `brew install gh` (Mac), `sudo apt install gh` (Linux/WSL).
 
+**"To get started with GitHub CLI, please run: gh auth login"**
+`gh` needs a login even for public downloads. Any GitHub account works.
+
 **"release not found"**
 `CORPUS_VERSION` (set in your environment to pin a release) doesn't match a published release. Unset it to take the latest, or pick a tag from the repository's Releases page.
 
@@ -38,7 +41,13 @@ Check ports aren't taken: `lsof -iTCP:8999 -sTCP:LISTEN`. If a stale process hol
 **`/health.embedding_model` doesn't match manifest**
 Your `.env` has a `COMMUNITY_BRAIN_EMBED_MODEL` override that disagrees with the corpus's embedding model. Comment out the override (or set it to match the manifest's value).
 
+**`/query` failed, but everything else passes**
+The retrieval server can't reach Ollama. On Linux, Ollama listens on `127.0.0.1` only by default, which containers can't reach: see the Linux part of INSTALL.md step 1.
+
 ## Step 8: Open WebUI configuration
+
+**Every answer says the retrieval service is unavailable**
+On Linux, the filter's default `retrieval_url` doesn't work. Set it to `http://retrieval-server:8999/query` (INSTALL.md step 8d).
 
 **The community-brain filter doesn't appear after upload**
 Refresh the page. Then re-check Workspace → Functions; the filter should be in the list with a toggle. Some OWUI versions cache aggressively.

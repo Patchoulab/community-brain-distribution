@@ -71,7 +71,7 @@ check_ollama() {
     local probe_url="${url/host.docker.internal/localhost}"
     if curl -sf "${probe_url}/api/tags" >/dev/null 2>&1; then
         ok "Ollama reachable at ${probe_url}"
-        if curl -s "${probe_url}/api/tags" | grep -q '"name":\s*"nomic-embed-text'; then
+        if grep -q '"name":\s*"nomic-embed-text' <<< "$(curl -s "${probe_url}/api/tags")"; then
             ok "nomic-embed-text model is pulled"
         else
             bad "nomic-embed-text model not in Ollama" \
@@ -134,14 +134,16 @@ check_corpus() {
 }
 
 check_stack_running() {
-    if ! docker compose ps --status running 2>/dev/null | grep -q retrieval-server; then
+    local running
+    running=$(docker compose ps --status running 2>/dev/null)
+    if ! grep -q retrieval-server <<< "$running"; then
         bad "retrieval-server container is not running" \
             "run: docker compose up -d"
         return
     fi
     ok "retrieval-server container running"
 
-    if ! docker compose ps --status running 2>/dev/null | grep -q open-webui; then
+    if ! grep -q open-webui <<< "$running"; then
         bad "open-webui container is not running" \
             "run: docker compose up -d"
         return
@@ -227,6 +229,18 @@ check_sessions_count_matches_manifest() {
     fi
 }
 
+check_query_answers() {
+    # The only check that needs the container to reach Ollama; the Ollama check
+    # above runs on the host, where a loopback-only Ollama also answers.
+    if curl -sf -o /dev/null -X POST http://127.0.0.1:8999/query \
+        -H 'Content-Type: application/json' -d '{"question": "test", "top_k": 1}'; then
+        ok "/query answers a question"
+    else
+        bad "/query failed" \
+            "Linux: the containers can't reach Ollama until it listens on all interfaces (INSTALL.md step 1); else: docker compose logs retrieval-server"
+    fi
+}
+
 check_owui_reachable() {
     if curl -sf http://127.0.0.1:3000 -o /dev/null; then
         ok "Open WebUI reachable on 127.0.0.1:3000"
@@ -243,7 +257,7 @@ run_step_2() { check_ollama; }
 run_step_4() { [[ -d .git ]] && ok "in a git checkout" || bad "not a git checkout" "git clone the distribution repo, then cd in"; }
 run_step_5() { check_env_file; }
 run_step_6() { check_corpus; }
-run_step_7() { check_stack_running; check_health_and_manifest_match; }
+run_step_7() { check_stack_running; check_health_and_manifest_match; check_query_answers; }
 
 run_post_install() {
     check_docker
@@ -253,6 +267,7 @@ run_post_install() {
     check_stack_running
     check_health_and_manifest_match
     check_sessions_count_matches_manifest
+    check_query_answers
     check_owui_reachable
 }
 

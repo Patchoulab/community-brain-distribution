@@ -20,7 +20,7 @@ The rest of this doc is written so an agent can drive it. Humans follow the same
 - `docker` + `docker compose` v2 — Docker Desktop on Mac/Windows, `docker-ce` on Linux
 - `ollama` — native installer on Mac/Linux; inside Ubuntu WSL on Windows
 - `curl`, `tar`, `jq`, `openssl` — preinstalled on macOS/Linux; `apt install jq` if missing on WSL/Ubuntu
-- `gh` (GitHub CLI) — used by `download-corpus.sh`
+- `gh` (GitHub CLI) — used by `download-corpus.sh`; run `gh auth login` once (any GitHub account works, but `gh` refuses to download without one)
 - SHA-256 tool — `sha256sum` (Linux/WSL) or `shasum -a 256` (macOS); scripts auto-detect
 
 ### Windows
@@ -60,7 +60,15 @@ sudo usermod -aG docker $USER
 
 # Ollama:
 curl -fsSL https://ollama.com/install.sh | sh
+
+# On Linux, Ollama listens on 127.0.0.1 only, which containers can't reach.
+# Make it listen on all interfaces:
+sudo mkdir -p /etc/systemd/system/ollama.service.d
+printf '[Service]\nEnvironment="OLLAMA_HOST=0.0.0.0:11434"\n' | sudo tee /etc/systemd/system/ollama.service.d/override.conf
+sudo systemctl daemon-reload && sudo systemctl restart ollama
 ```
+
+Ollama has no password, and this also opens port 11434 to your local network. Block that port in your firewall if you don't trust the network.
 
 ### Windows (inside Ubuntu WSL2)
 ```bash
@@ -185,6 +193,7 @@ This checks:
 - `/health` returns 200 with `distribution_mode: true`
 - `/health.schema_version` matches `corpus-manifest.json`
 - `/health.embedding_model` matches `corpus-manifest.json`
+- `/query` answers a question, so the retrieval server can reach Ollama
 
 ---
 
@@ -224,9 +233,10 @@ Workspace → Functions → Import Function.
 Open the filter's valve settings (the gear icon next to it in Workspace →
 Functions).
 
-- `retrieval_url` — defaults to `http://host.docker.internal:8999/query`,
-  which is correct for this compose stack. Leave it unless you moved the
-  retrieval server.
+- `retrieval_url` — set it to `http://retrieval-server:8999/query`, which works
+  on every platform. The default, `http://host.docker.internal:8999/query`,
+  works with Docker Desktop but not with Docker on Linux, where every answer
+  would say that retrieval is unavailable.
 - `api_key` — leave empty unless you put an authenticating proxy in front of
   the retrieval server.
 - `citation_guard` (new in v1.1.0) — `annotate` (default: appends an automated
