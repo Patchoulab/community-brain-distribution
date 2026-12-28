@@ -1,4 +1,6 @@
-"""download-corpus.sh against a fake `gh`: what it installs, keeps and refuses."""
+"""download-corpus.sh against a fake `gh` and `docker`: what it installs, keeps,
+refuses and restarts.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -22,6 +24,17 @@ case "$1 $2" in
 esac
 """
 
+# Without $RUNNING, as when Docker is stopped.
+FAKE_DOCKER = """#!/usr/bin/env bash
+echo "$*" >> "$FAKE_GH/docker-calls"
+[[ -n "${RUNNING:-}" ]] || exit 1
+case "$1 $2" in
+    "compose ps") printf '%s\\n' $RUNNING ;;
+    "compose restart") exit "${RESTART_STATUS:-0}" ;;
+    *) exit 64 ;;
+esac
+"""
+
 
 class DownloadCorpus(unittest.TestCase):
     def setUp(self):
@@ -31,8 +44,9 @@ class DownloadCorpus(unittest.TestCase):
         self.gh, self.home, tools = root / "gh", root / "home", root / "bin"
         for directory in (self.gh / "releases", self.home, tools):
             directory.mkdir(parents=True)
-        (tools / "gh").write_text(FAKE_GH)
-        (tools / "gh").chmod(0o755)
+        for name, script in (("gh", FAKE_GH), ("docker", FAKE_DOCKER)):
+            (tools / name).write_text(script)
+            (tools / name).chmod(0o755)
         self.env = {
             "PATH": f"{tools}:{os.environ['PATH']}",
             "HOME": str(self.home),
@@ -57,6 +71,7 @@ class DownloadCorpus(unittest.TestCase):
 
     def run_script(self, **env: str) -> int:
         (self.gh / "calls").write_text("")
+        (self.gh / "docker-calls").write_text("")
         result = subprocess.run(
             ["bash", str(SCRIPT)],
             cwd=self.home, env=self.env | env, capture_output=True, text=True, timeout=30,
@@ -75,6 +90,10 @@ class DownloadCorpus(unittest.TestCase):
 
     def downloaded(self) -> bool:
         return "release download" in (self.gh / "calls").read_text()
+
+    def restarts(self) -> list[str]:
+        calls = (self.gh / "docker-calls").read_text().splitlines()
+        return [call for call in calls if not call.startswith("compose ps ")]
 
     def assert_refused(self, message: str, **env: str):
         """The run fails with `message`, and neither installed corpus changes."""
@@ -112,6 +131,31 @@ class DownloadCorpus(unittest.TestCase):
         self.publish("v2")
         self.assertEqual(self.run_script(CORPUS_VERSION="v1"), 0, self.log)
         self.assertEqual(self.installed(), "v1")
+
+    def test_new_corpus_restarts_only_the_running_retrieval_server(self):
+        self.install_two_versions()
+        self.publish("v3")
+        self.assertEqual(self.run_script(RUNNING="open-webui retrieval-server"), 0, self.log)
+        self.assertEqual(self.restarts(), ["compose restart retrieval-server"])
+
+    def test_nothing_restarts_without_a_new_corpus(self):
+        self.install_two_versions()
+        self.assertEqual(self.run_script(RUNNING="open-webui retrieval-server"), 0, self.log)
+        self.assertEqual(self.restarts(), [])
+
+    def test_nothing_restarts_if_the_server_is_not_running(self):
+        for version, running in (("v1", ""), ("v2", ""), ("v3", "open-webui")):
+            self.publish(version)
+            self.assertEqual(self.run_script(RUNNING=running), 0, self.log)
+            self.assertEqual(self.installed(), version)
+            self.assertEqual(self.restarts(), [])
+
+    def test_failed_restart_keeps_the_corpus_and_prints_the_command(self):
+        self.install_two_versions()
+        self.publish("v3")
+        status = self.run_script(RUNNING="retrieval-server", RESTART_STATUS="1")
+        self.assertEqual((status, self.installed()), (0, "v3"))
+        self.assertIn("  docker compose restart retrieval-server", self.log)
 
     def test_corrupt_tarball_changes_nothing(self):
         self.install_two_versions()

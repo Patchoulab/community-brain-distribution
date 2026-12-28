@@ -252,6 +252,15 @@ install() {
     expect_corpus_on_disk
     ./verify-install.sh --post-install
     [[ "$(open_webui_start)" == "$started" ]]
+
+    step "verify-install.sh notices a server on another corpus"
+    mv corpus corpus.new
+    mv corpus.previous corpus
+    if ./verify-install.sh --post-install > "$WORK/stale.log"; then
+        echo "ERROR: it did not" >&2
+        return 1
+    fi
+    grep -A 1 "does not use the corpus" "$WORK/stale.log"
     docker compose down --volumes
 }
 
