@@ -98,6 +98,14 @@ check_env_file() {
             "generate one: openssl rand -hex 32 and paste into .env"
     fi
 
+    if grep -qE '^WEBUI_ADMIN_EMAIL=.+@.+' .env &&
+       grep -qE '^WEBUI_ADMIN_PASSWORD=.+' .env; then
+        ok "initial administrator credentials are configured"
+    else
+        bad "initial administrator credentials missing" \
+            "set WEBUI_ADMIN_EMAIL and WEBUI_ADMIN_PASSWORD in .env"
+    fi
+
     # Exactly one inference block uncommented.
     local local_set=0 cloud_set=0
     grep -qE '^INFERENCE_LOCAL_MODEL=' .env && local_set=1

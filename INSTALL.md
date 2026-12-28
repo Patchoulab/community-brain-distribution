@@ -138,6 +138,8 @@ cp .env.example .env
 Open `.env` in your editor. Set the required values:
 
 - `WEBUI_SECRET_KEY`: generate with `openssl rand -hex 32`, paste the output here.
+- `WEBUI_ADMIN_EMAIL`: the email you will use to sign in to Open WebUI.
+- `WEBUI_ADMIN_PASSWORD`: a unique password you choose. Open WebUI creates this administrator on the first start of an empty data volume. Existing accounts are preserved on upgrades.
 - `OLLAMA_BASE_URL`: leave at `http://host.docker.internal:11434` unless you have a custom Ollama setup.
 
 Then **uncomment exactly one inference block**:
@@ -199,7 +201,7 @@ This checks:
 
 ## 8. Configure Open WebUI
 
-Open `http://127.0.0.1:3000` in your browser. First user becomes admin.
+Open `http://127.0.0.1:3000` in your browser and sign in with the administrator credentials from Step 5. Sign-up is disabled after the administrator is created.
 
 ### 8a. Verify the inference connection (already auto-configured from .env)
 

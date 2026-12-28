@@ -18,6 +18,8 @@ CLONE="$WORK/community-brain-distribution"
 MOCK_PORT=11499
 MOCK_PID=""
 STACK_UP=""
+UPGRADE_CONTAINER=""
+UPGRADE_VOLUME=""
 export COMPOSE_PROJECT_NAME=community-brain-verify
 
 cleanup() {
@@ -34,6 +36,12 @@ cleanup() {
     if [[ -n "$MOCK_PID" ]]; then
         { kill "$MOCK_PID"; wait "$MOCK_PID"; } 2>/dev/null || true
     fi
+    if [[ -n "$UPGRADE_CONTAINER" ]]; then
+        docker rm -f "$UPGRADE_CONTAINER" >/dev/null 2>&1 || true
+    fi
+    if [[ -n "$UPGRADE_VOLUME" ]]; then
+        docker volume rm "$UPGRADE_VOLUME" >/dev/null 2>&1 || true
+    fi
     rm -rf "$WORK"
     exit "$status"
 }
@@ -47,6 +55,8 @@ clone_as_new_user() {
     git clone --quiet --depth 1 "file://$ROOT" "$CLONE"
     sed -e "s|^OLLAMA_BASE_URL=.*|OLLAMA_BASE_URL=http://host.docker.internal:${MOCK_PORT}|" \
         -e "s|^WEBUI_SECRET_KEY=$|WEBUI_SECRET_KEY=$(openssl rand -hex 32)|" \
+        -e "s|^WEBUI_ADMIN_EMAIL=$|WEBUI_ADMIN_EMAIL=owner@example.invalid|" \
+        -e "s|^WEBUI_ADMIN_PASSWORD=$|WEBUI_ADMIN_PASSWORD=$(openssl rand -hex 32)|" \
         -e "s|^# INFERENCE_LOCAL_MODEL=|INFERENCE_LOCAL_MODEL=|" \
         "$CLONE/.env.example" > "$CLONE/.env"
 }
@@ -92,6 +102,9 @@ checks() {
 
     step "Tests"
     python3 -m unittest discover -s tests -v
+
+    clone_as_new_user
+    python3 "$ROOT/tests/check_compose.py" "$CLONE"
 
     step "Images are pinned by digest and public, for amd64 and arm64"
     clone_as_new_user
@@ -142,9 +155,40 @@ install() {
     python3 "$ROOT/tests/ask_open_webui.py" community_brain_filter.py
 }
 
+upgrade() {
+    local old_image new_image
+    clone_as_new_user
+    old_image=ghcr.io/open-webui/open-webui@sha256:9cb724e0bc84f05ba2f81a3da5f53f5add07e1001065d83f3b6b70b9a9eeef19
+    new_image="$(cd "$CLONE" && docker compose config --format json | python3 -c 'import json,sys; print(json.load(sys.stdin)["services"]["open-webui"]["image"])')"
+    UPGRADE_CONTAINER="community-brain-upgrade-$$"
+    UPGRADE_VOLUME="community-brain-upgrade-$$"
+    UPGRADE_TEST_PASSWORD="$(openssl rand -hex 24)"
+    export UPGRADE_TEST_PASSWORD
+    docker volume create "$UPGRADE_VOLUME" >/dev/null
+    docker run -d --name "$UPGRADE_CONTAINER" -p 127.0.0.1:13043:8080 \
+        -v "$UPGRADE_VOLUME:/app/backend/data" \
+        -e WEBUI_SECRET_KEY=synthetic-upgrade-secret-key-value-12345 \
+        -e HF_HUB_OFFLINE=1 "$old_image" >/dev/null
+    wait_for http://127.0.0.1:13043/health
+    python3 "$ROOT/tests/upgrade_open_webui.py" seed "$WORK/chat-id"
+    docker rm -f "$UPGRADE_CONTAINER" >/dev/null
+    docker run -d --name "$UPGRADE_CONTAINER" -p 127.0.0.1:13043:8080 \
+        -v "$UPGRADE_VOLUME:/app/backend/data" \
+        -e WEBUI_SECRET_KEY=synthetic-upgrade-secret-key-value-12345 \
+        -e HF_HUB_OFFLINE=1 \
+        -e CORS_ALLOW_ORIGIN=http://127.0.0.1:13043 \
+        -e WEBUI_URL=http://127.0.0.1:13043 \
+        -e WEBUI_ADMIN_EMAIL=unused@example.invalid \
+        -e WEBUI_ADMIN_PASSWORD="$UPGRADE_TEST_PASSWORD" \
+        "$new_image" >/dev/null
+    wait_for http://127.0.0.1:13043/health
+    python3 "$ROOT/tests/upgrade_open_webui.py" verify "$WORK/chat-id"
+}
+
 case "${1:-all}" in
     checks)  checks ;;
     install) install ;;
-    all)     checks; install ;;
-    *)       echo "usage: $0 [checks|install]" >&2; exit 2 ;;
+    upgrade) upgrade ;;
+    all)     checks; install; upgrade ;;
+    *)       echo "usage: $0 [checks|install|upgrade]" >&2; exit 2 ;;
 esac

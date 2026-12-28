@@ -32,8 +32,8 @@ def call(path: str, body: dict | None = None):
 
 
 token = call(
-    "/api/v1/auths/signup",
-    {"name": "ci", "email": "ci@example.invalid", "password": "not-a-secret"},
+    "/api/v1/auths/signin",
+    {"email": "owner@example.invalid", "password": pathlib.Path(".env").read_text().split("WEBUI_ADMIN_PASSWORD=", 1)[1].splitlines()[0]},
 )["token"]
 
 function = "/api/v1/functions/id/community_brain"

@@ -29,14 +29,14 @@ services:
   open-webui:
     # SHA pinned manually by operator (Flow C). Bumping requires
     # confirming alembic migrations don't break the filter.
-    # Currently v0.6.43 (multi-arch amd64+arm64 manifest list).
+    # v0.14.3 (multi-arch amd64+arm64 manifest list).
     # v1.0.0 shipped an unfilled placeholder digest here, which made
     # `docker compose up -d` fail at INSTALL.md step 7 for every user
     # ("invalid reference format"). CI didn't catch it because it
     # replaced this line with :main; it now installs the file as it is.
     # NOTE: the placeholder's literal token is deliberately not written out
     # above, so a repo-wide scan for unfilled placeholders stays clean.
-    image: ghcr.io/open-webui/open-webui@sha256:9cb724e0bc84f05ba2f81a3da5f53f5add07e1001065d83f3b6b70b9a9eeef19
+    image: ghcr.io/open-webui/open-webui:v0.14.3@sha256:49abb55aed2a250949a39c37078a997b8ab3df6a4dee1affc3e52f706349d076
     # env_file passes .env contents directly. Commented-out variables in
     # .env simply don't enter the container env, so OWUI's defaults
     # apply. Required values are forced via shell-substitution below
@@ -45,6 +45,11 @@ services:
       - .env
     environment:
       WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?WEBUI_SECRET_KEY must be set in .env}
+      WEBUI_ADMIN_EMAIL: ${WEBUI_ADMIN_EMAIL:?Set WEBUI_ADMIN_EMAIL in .env before starting}
+      WEBUI_ADMIN_PASSWORD: ${WEBUI_ADMIN_PASSWORD:?Set WEBUI_ADMIN_PASSWORD in .env before starting}
+      CORS_ALLOW_ORIGIN: http://127.0.0.1:3000
+      WEBUI_URL: http://127.0.0.1:3000
+      FORWARDED_ALLOW_IPS: 127.0.0.1
     volumes:
       - open-webui-data:/app/backend/data
     ports:

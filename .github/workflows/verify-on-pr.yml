@@ -64,9 +64,19 @@ jobs:
           # See scripts/verify.sh. Other events start Open WebUI as users do.
           HF_HUB_OFFLINE: ${{ github.event_name == 'pull_request' && '1' || '0' }}
 
+  upgrade:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Upgrade a synthetic v0.6.43 volume
+        run: scripts/verify.sh upgrade
+
   verify:
     if: always()
-    needs: [checks, install]
+    needs: [checks, install, upgrade]
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
